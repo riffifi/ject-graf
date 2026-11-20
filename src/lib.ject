@@ -1,0 +1,851 @@
+import "io" as io
+import "string" as string
+import "jgui" as gui
+
+const DEFAULT_COLOR = "#4f86f7"
+const GRID_COLOR = "#d8dee9"
+const TEXT_COLOR = "#354052"
+const SERIES_COLORS = ["#4f86f7", "#e76f51", "#2a9d8f", "#e9c46a", "#8b5cf6", "#64748b", "#ec4899", "#84a98c"]
+const HEAT_COLORS = ["#eff6ff", "#bfdbfe", "#93c5fd", "#60a5fa", "#3b82f6", "#1d4ed8", "#1e3a8a"]
+const PI = 3.141592653589793
+
+fn escape_xml(value)
+    let text = to_string(value)
+    text = replace(text, "&", "&amp;")
+    text = replace(text, "<", "&lt;")
+    text = replace(text, ">", "&gt;")
+    text = replace(text, "\"", "&quot;")
+    text = replace(text, "'", "&apos;")
+    return text
+end
+
+fn valid_color(color)
+    if type_of(color) != "string" or len(color) != 7 or char_at(color, 0) != "#"
+        return false
+    end
+    const digits = "0123456789abcdefABCDEF"
+    for i in 1..7
+        if not (char_at(color, i) in digits)
+            return false
+        end
+    end
+    return true
+end
+
+fn validate_values(values)
+    assert(type_of(values) == "array", "graf expects values as an array")
+    assert(len(values) > 0, "graf needs at least one value")
+    assert(len(values) <= 1000, "graf supports at most 1000 values per chart")
+    for value in values
+        assert(type_of(value) == "integer" or type_of(value) == "float", "graf values must be numeric")
+        assert(value == value and abs(value) != inf, "graf values must be finite")
+        assert(abs(value) <= 1000000000000000, "graf values must be within +/- 1e15")
+    end
+end
+
+fn value_min(values)
+    let result = values[0]
+    for value in values
+        if value < result
+            result = value
+        end
+    end
+    return result
+end
+
+fn value_max(values)
+    let result = values[0]
+    for value in values
+        if value > result
+            result = value
+        end
+    end
+    return result
+end
+
+fn chart_title(svg, title, left)
+    if title == ""
+        return svg
+    end
+    return svg + "<text x=\"" + left + "\" y=\"28\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"18\" font-weight=\"600\">" + escape_xml(title) + "</text>"
+end
+
+fn median_range(values, start_index, end_index)
+    let count = end_index - start_index
+    let middle = to_int(count / 2)
+    if count <= 0
+        return 0
+    end
+    if middle * 2 == count
+        return (values[start_index + middle - 1] + values[start_index + middle]) / 2
+    end
+    return values[start_index + middle]
+end
+
+fn chart_options(options, minimum_width, minimum_height)
+    assert(type_of(options) == "dictionary", "graf options must be a dictionary")
+    let width = 720
+    let height = 400
+    let title = ""
+    let color = DEFAULT_COLOR
+    let labels = []
+
+    if has_key(options, "width")
+        width = options.width
+    end
+    if has_key(options, "height")
+        height = options.height
+    end
+    if has_key(options, "title")
+        title = options.title
+    end
+    if has_key(options, "color")
+        color = options.color
+    end
+    if has_key(options, "labels")
+        labels = options.labels
+    end
+
+    assert(type_of(width) == "integer" and width >= minimum_width and width <= 2000, "graf width is out of range")
+    assert(type_of(height) == "integer" and height >= minimum_height and height <= 1200, "graf height is out of range")
+    assert(type_of(title) == "string", "graf title must be a string")
+    assert(valid_color(color), "graf color must be a six-digit hex color")
+    assert(type_of(labels) == "array", "graf labels must be an array")
+
+    return {width: width, height: height, title: title, color: color, labels: labels}
+end
+
+fn options_with_labels(options, labels)
+    assert(type_of(options) == "dictionary", "graf options must be a dictionary")
+    let merged = {}
+    if has_key(options, "width")
+        merged.width = options.width
+    end
+    if has_key(options, "height")
+        merged.height = options.height
+    end
+    if has_key(options, "title")
+        merged.title = options.title
+    end
+    if has_key(options, "color")
+        merged.color = options.color
+    end
+    if len(labels) > 0 or not has_key(options, "labels")
+        merged.labels = labels
+    else
+        merged.labels = options.labels
+    end
+    return merged
+end
+
+fn svg_start(width, height, title)
+    let accessible_title = escape_xml(title)
+    return "<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"" + accessible_title + "\" viewBox=\"0 0 " + width + " " + height + "\" width=\"" + width + "\" height=\"" + height + "\"><title>" + accessible_title + "</title>"
+end
+
+fn line_path(values, left, top, plot_width, plot_height, minimum, maximum)
+    let points = ""
+    let count = len(values)
+    let span = maximum - minimum
+    if span == 0
+        span = 1
+    end
+
+    for i in 0..count
+        let x = left
+        if count > 1
+            x = left + plot_width * i / (count - 1)
+        end
+        let y = top + plot_height - ((values[i] - minimum) / span * plot_height)
+        if i > 0
+            points = points + " "
+        end
+        points = points + x + "," + y
+    end
+    return points
+end
+
+export fn sparkline(values, width=160, height=40, color="#4f86f7")
+    validate_values(values)
+    assert(type_of(width) == "integer" and width >= 32 and width <= 1000, "sparkline width must be from 32 to 1000")
+    assert(type_of(height) == "integer" and height >= 16 and height <= 300, "sparkline height must be from 16 to 300")
+    assert(valid_color(color), "graf color must be a six-digit hex color")
+
+    let minimum = value_min(values)
+    let maximum = value_max(values)
+    let padding = 3
+    let points = line_path(values, padding, padding, width - padding * 2, height - padding * 2, minimum, maximum)
+    return svg_start(width, height, "Sparkline") + "<polyline fill=\"none\" stroke=\"" + color + "\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" points=\"" + points + "\"/></svg>"
+end
+
+export fn line(values, options={})
+    validate_values(values)
+    let config = chart_options(options, 240, 160)
+    if len(config.labels) > 0
+        assert(len(config.labels) == len(values), "graf labels must match the number of values")
+    end
+
+    let width = config.width
+    let height = config.height
+    let left = 64
+    let right = 18
+    let top = if config.title == "" then 20 else 54 end
+    let bottom = 40
+    let plot_width = width - left - right
+    let plot_height = height - top - bottom
+    let minimum = value_min(values)
+    let maximum = value_max(values)
+    let padding = (maximum - minimum) * 0.1
+    if padding == 0
+        padding = abs(maximum) * 0.1
+        if padding == 0
+            padding = 1
+        end
+    end
+    minimum = minimum - padding
+    maximum = maximum + padding
+
+    let svg = svg_start(width, height, config.title)
+    if config.title != ""
+        svg = svg + "<text x=\"" + left + "\" y=\"28\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"18\" font-weight=\"600\">" + escape_xml(config.title) + "</text>"
+    end
+
+    for tick in 0..5
+        let y = top + plot_height * tick / 4
+        let value = maximum - (maximum - minimum) * tick / 4
+        svg = svg + "<line x1=\"" + left + "\" y1=\"" + y + "\" x2=\"" + (left + plot_width) + "\" y2=\"" + y + "\" stroke=\"" + GRID_COLOR + "\" stroke-width=\"1\"/>"
+        svg = svg + "<text x=\"" + (left - 8) + "\" y=\"" + (y + 4) + "\" text-anchor=\"end\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + to_string(value) + "</text>"
+    end
+
+    let points = line_path(values, left, top, plot_width, plot_height, minimum, maximum)
+    svg = svg + "<polyline fill=\"none\" stroke=\"" + config.color + "\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" points=\"" + points + "\"/>"
+
+    for i in 0..len(values)
+        let x = left
+        if len(values) > 1
+            x = left + plot_width * i / (len(values) - 1)
+        end
+        let y = top + plot_height - ((values[i] - minimum) / (maximum - minimum) * plot_height)
+        let point_label = to_string(i + 1)
+        if len(config.labels) > 0
+            point_label = config.labels[i]
+        end
+        svg = svg + "<circle cx=\"" + x + "\" cy=\"" + y + "\" r=\"3.5\" fill=\"" + config.color + "\"><title>" + escape_xml(point_label) + ": " + escape_xml(values[i]) + "</title></circle>"
+    end
+
+    if len(config.labels) > 0
+        svg = svg + "<text x=\"" + left + "\" y=\"" + (height - 12) + "\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + escape_xml(config.labels[0]) + "</text>"
+        if len(config.labels) > 1
+            svg = svg + "<text x=\"" + (left + plot_width) + "\" y=\"" + (height - 12) + "\" text-anchor=\"end\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + escape_xml(config.labels[len(config.labels) - 1]) + "</text>"
+        end
+    end
+    return svg + "</svg>"
+end
+
+export fn bar(values, labels=[], options={})
+    validate_values(values)
+    let merged = options_with_labels(options, labels)
+    let config = chart_options(merged, 240, 160)
+    if len(config.labels) > 0
+        assert(len(config.labels) == len(values), "graf labels must match the number of values")
+    end
+
+    let width = config.width
+    let height = config.height
+    let left = 64
+    let right = 18
+    let top = if config.title == "" then 20 else 54 end
+    let bottom = 48
+    let plot_width = width - left - right
+    let plot_height = height - top - bottom
+    let minimum = value_min(values)
+    let maximum = value_max(values)
+    if minimum > 0
+        minimum = 0
+    end
+    if maximum < 0
+        maximum = 0
+    end
+    if minimum == maximum
+        maximum = maximum + 1
+    end
+
+    let svg = svg_start(width, height, config.title)
+    if config.title != ""
+        svg = svg + "<text x=\"" + left + "\" y=\"28\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"18\" font-weight=\"600\">" + escape_xml(config.title) + "</text>"
+    end
+    for tick in 0..5
+        let y = top + plot_height * tick / 4
+        let value = maximum - (maximum - minimum) * tick / 4
+        svg = svg + "<line x1=\"" + left + "\" y1=\"" + y + "\" x2=\"" + (left + plot_width) + "\" y2=\"" + y + "\" stroke=\"" + GRID_COLOR + "\" stroke-width=\"1\"/>"
+        svg = svg + "<text x=\"" + (left - 8) + "\" y=\"" + (y + 4) + "\" text-anchor=\"end\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + to_string(value) + "</text>"
+    end
+    let zero_y = top + plot_height - ((0 - minimum) / (maximum - minimum) * plot_height)
+    svg = svg + "<line x1=\"" + left + "\" y1=\"" + zero_y + "\" x2=\"" + (left + plot_width) + "\" y2=\"" + zero_y + "\" stroke=\"" + GRID_COLOR + "\" stroke-width=\"1.5\"/>"
+
+    let slot = plot_width / len(values)
+    let bar_width = slot * 0.68
+    for i in 0..len(values)
+        let value = values[i]
+        let value_y = top + plot_height - ((value - minimum) / (maximum - minimum) * plot_height)
+        let bar_top = zero_y
+        if value_y < zero_y
+            bar_top = value_y
+        end
+        let bar_height = abs(zero_y - value_y)
+        if bar_height < 1
+            bar_height = 1
+        end
+        let x = left + slot * i + (slot - bar_width) / 2
+        svg = svg + "<rect x=\"" + x + "\" y=\"" + bar_top + "\" width=\"" + bar_width + "\" height=\"" + bar_height + "\" rx=\"3\" fill=\"" + config.color + "\"/>"
+        if len(config.labels) > 0
+            svg = svg + "<text x=\"" + (x + bar_width / 2) + "\" y=\"" + (height - 16) + "\" text-anchor=\"middle\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + escape_xml(config.labels[i]) + "</text>"
+        end
+    end
+    return svg + "</svg>"
+end
+
+export fn histogram(values, bins=10, options={})
+    validate_values(values)
+    assert(type_of(bins) == "integer" and bins >= 1 and bins <= 64, "histogram bins must be from 1 to 64")
+    let minimum = value_min(values)
+    let maximum = value_max(values)
+    if minimum == maximum
+        minimum = minimum - 0.5
+        maximum = maximum + 0.5
+    end
+    let counts = []
+    for i in 0..bins
+        if i >= 0
+        counts = push(counts, 0)
+        end
+    end
+    let span = maximum - minimum
+    for value in values
+        let index = to_int((value - minimum) / span * bins)
+        if index >= bins
+            index = bins - 1
+        end
+        counts[index] = counts[index] + 1
+    end
+
+    let config = chart_options(options, 240, 160)
+    config.labels = []
+    return bar(counts, [], {
+        width: config.width,
+        height: config.height,
+        title: config.title,
+        color: config.color
+    })
+end
+
+export fn plot(series, options={})
+    assert(type_of(series) == "array" and len(series) > 0 and len(series) <= 8, "graf.plot expects 1 to 8 named series")
+    let config = chart_options(options, 320, 200)
+    let first = series[0]
+    assert(type_of(first) == "dictionary" and has_key(first, "values"), "each plot series needs a values array")
+    validate_values(first.values)
+    let count = len(first.values)
+    if len(config.labels) > 0
+        assert(len(config.labels) == count, "graf labels must match the number of values")
+    end
+    for item in series
+        assert(type_of(item) == "dictionary" and has_key(item, "values"), "each plot series needs a values array")
+        validate_values(item.values)
+        assert(len(item.values) == count, "all plot series must contain the same number of values")
+        if has_key(item, "name")
+            assert(type_of(item.name) == "string", "series names must be strings")
+        end
+        if has_key(item, "color")
+            assert(valid_color(item.color), "series colors must be six-digit hex colors")
+        end
+    end
+
+    let minimum = value_min(first.values)
+    let maximum = value_max(first.values)
+    for item in series
+        let current_minimum = value_min(item.values)
+        let current_maximum = value_max(item.values)
+        if current_minimum < minimum
+            minimum = current_minimum
+        end
+        if current_maximum > maximum
+            maximum = current_maximum
+        end
+    end
+    let padding = (maximum - minimum) * 0.1
+    if padding == 0
+        padding = abs(maximum) * 0.1
+        if padding == 0
+            padding = 1
+        end
+    end
+    minimum = minimum - padding
+    maximum = maximum + padding
+
+    let width = config.width
+    let height = config.height
+    let left = 64
+    let right = 18
+    let base_top = if config.title == "" then 20 else 54 end
+    let named_count = 0
+    for item in series
+        if has_key(item, "name")
+            named_count = named_count + 1
+        end
+    end
+    let legend_columns = to_int((width - left - right) / 140)
+    if legend_columns < 1
+        legend_columns = 1
+    end
+    let legend_rows = to_int((named_count + legend_columns - 1) / legend_columns)
+    let top = base_top + legend_rows * 18
+    let bottom = 40
+    let plot_width = width - left - right
+    let plot_height = height - top - bottom
+    let svg = chart_title(svg_start(width, height, config.title), config.title, left)
+
+    for tick in 0..5
+        let y = top + plot_height * tick / 4
+        let value = maximum - (maximum - minimum) * tick / 4
+        svg = svg + "<line x1=\"" + left + "\" y1=\"" + y + "\" x2=\"" + (left + plot_width) + "\" y2=\"" + y + "\" stroke=\"" + GRID_COLOR + "\"/>"
+        svg = svg + "<text x=\"" + (left - 8) + "\" y=\"" + (y + 4) + "\" text-anchor=\"end\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + to_string(value) + "</text>"
+    end
+
+    let index = 0
+    let legend_index = 0
+    for item in series
+        let color = SERIES_COLORS[index]
+        if has_key(item, "color")
+            color = item.color
+        end
+        let points = line_path(item.values, left, top, plot_width, plot_height, minimum, maximum)
+        svg = svg + "<polyline fill=\"none\" stroke=\"" + color + "\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" points=\"" + points + "\"/>"
+        for i in 0..count
+            let x = left
+            if count > 1
+                x = left + plot_width * i / (count - 1)
+            end
+            let y = top + plot_height - ((item.values[i] - minimum) / (maximum - minimum) * plot_height)
+            let point_label = to_string(i + 1)
+            if len(config.labels) > 0
+                point_label = config.labels[i]
+            end
+            let series_name = "Series " + (index + 1)
+            if has_key(item, "name")
+                series_name = item.name
+            end
+            svg = svg + "<circle cx=\"" + x + "\" cy=\"" + y + "\" r=\"2.5\" fill=\"" + color + "\"><title>" + escape_xml(series_name) + " · " + escape_xml(point_label) + ": " + escape_xml(item.values[i]) + "</title></circle>"
+        end
+        if has_key(item, "name")
+            let legend_row = to_int(legend_index / legend_columns)
+            let legend_column = legend_index - legend_row * legend_columns
+            let legend_x = left + legend_column * (plot_width / legend_columns)
+            let legend_y = base_top + legend_row * 18 + 12
+            svg = svg + "<line x1=\"" + legend_x + "\" y1=\"" + (legend_y - 4) + "\" x2=\"" + (legend_x + 16) + "\" y2=\"" + (legend_y - 4) + "\" stroke=\"" + color + "\" stroke-width=\"3\"/>"
+            svg = svg + "<text x=\"" + (legend_x + 21) + "\" y=\"" + legend_y + "\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + escape_xml(item.name) + "</text>"
+            legend_index = legend_index + 1
+        end
+        index = index + 1
+    end
+    if len(config.labels) > 0
+        svg = svg + "<text x=\"" + left + "\" y=\"" + (height - 12) + "\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + escape_xml(config.labels[0]) + "</text>"
+        if len(config.labels) > 1
+            svg = svg + "<text x=\"" + (left + plot_width) + "\" y=\"" + (height - 12) + "\" text-anchor=\"end\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + escape_xml(config.labels[len(config.labels) - 1]) + "</text>"
+        end
+    end
+    return svg + "</svg>"
+end
+
+export fn scatter(x_values, y_values, options={})
+    validate_values(x_values)
+    validate_values(y_values)
+    assert(len(x_values) == len(y_values), "scatter x and y arrays must have the same length")
+    let config = chart_options(options, 240, 160)
+    let width = config.width
+    let height = config.height
+    let left = 64
+    let right = 18
+    let top = if config.title == "" then 20 else 54 end
+    let bottom = 40
+    let plot_width = width - left - right
+    let plot_height = height - top - bottom
+    let x_min = value_min(x_values)
+    let x_max = value_max(x_values)
+    let y_min = value_min(y_values)
+    let y_max = value_max(y_values)
+    if x_min == x_max
+        x_min = x_min - 1
+        x_max = x_max + 1
+    end
+    if y_min == y_max
+        y_min = y_min - 1
+        y_max = y_max + 1
+    end
+    let svg = chart_title(svg_start(width, height, config.title), config.title, left)
+    for tick in 0..5
+        let y = top + plot_height * tick / 4
+        let value = y_max - (y_max - y_min) * tick / 4
+        svg = svg + "<line x1=\"" + left + "\" y1=\"" + y + "\" x2=\"" + (left + plot_width) + "\" y2=\"" + y + "\" stroke=\"" + GRID_COLOR + "\"/>"
+        svg = svg + "<text x=\"" + (left - 8) + "\" y=\"" + (y + 4) + "\" text-anchor=\"end\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + to_string(value) + "</text>"
+    end
+    for i in 0..len(x_values)
+        let x = left + (x_values[i] - x_min) / (x_max - x_min) * plot_width
+        let y = top + plot_height - ((y_values[i] - y_min) / (y_max - y_min) * plot_height)
+        svg = svg + "<circle cx=\"" + x + "\" cy=\"" + y + "\" r=\"4\" fill=\"" + config.color + "\" fill-opacity=\"0.8\"/>"
+        if len(config.labels) > 0
+            assert(len(config.labels) == len(x_values), "graf labels must match the number of points")
+            svg = svg + "<text x=\"" + (x + 6) + "\" y=\"" + (y - 6) + "\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"10\">" + escape_xml(config.labels[i]) + "</text>"
+        end
+    end
+    return svg + "</svg>"
+end
+
+export fn area(values, options={})
+    validate_values(values)
+    let config = chart_options(options, 240, 160)
+    if len(config.labels) > 0
+        assert(len(config.labels) == len(values), "graf labels must match the number of values")
+    end
+    let width = config.width
+    let height = config.height
+    let left = 64
+    let right = 18
+    let top = if config.title == "" then 20 else 54 end
+    let bottom = 40
+    let plot_width = width - left - right
+    let plot_height = height - top - bottom
+    let minimum = value_min(values)
+    let maximum = value_max(values)
+    if minimum > 0
+        minimum = 0
+    end
+    if maximum < 0
+        maximum = 0
+    end
+    if minimum == maximum
+        minimum = minimum - 1
+        maximum = maximum + 1
+    end
+    let baseline = top + plot_height - ((0 - minimum) / (maximum - minimum) * plot_height)
+    let points = left + "," + baseline
+    for i in 0..len(values)
+        let x = left
+        if len(values) > 1
+            x = left + plot_width * i / (len(values) - 1)
+        end
+        let y = top + plot_height - ((values[i] - minimum) / (maximum - minimum) * plot_height)
+        points = points + " " + x + "," + y
+    end
+    let last_x = left
+    if len(values) > 1
+        last_x = left + plot_width
+    end
+    points = points + " " + last_x + "," + baseline
+    let svg = chart_title(svg_start(width, height, config.title), config.title, left)
+    for tick in 0..5
+        let y = top + plot_height * tick / 4
+        let value = maximum - (maximum - minimum) * tick / 4
+        svg = svg + "<line x1=\"" + left + "\" y1=\"" + y + "\" x2=\"" + (left + plot_width) + "\" y2=\"" + y + "\" stroke=\"" + GRID_COLOR + "\"/>"
+        svg = svg + "<text x=\"" + (left - 8) + "\" y=\"" + (y + 4) + "\" text-anchor=\"end\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + to_string(value) + "</text>"
+    end
+    svg = svg + "<polygon points=\"" + points + "\" fill=\"" + config.color + "\" fill-opacity=\"0.28\" stroke=\"" + config.color + "\" stroke-width=\"2\"/>"
+    if len(config.labels) > 0
+        svg = svg + "<text x=\"" + left + "\" y=\"" + (height - 12) + "\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + escape_xml(config.labels[0]) + "</text>"
+        if len(config.labels) > 1
+            svg = svg + "<text x=\"" + (left + plot_width) + "\" y=\"" + (height - 12) + "\" text-anchor=\"end\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + escape_xml(config.labels[len(config.labels) - 1]) + "</text>"
+        end
+    end
+    return svg + "</svg>"
+end
+
+export fn pie(values, labels=[], options={})
+    validate_values(values)
+    assert(len(values) <= 24, "graf.pie supports at most 24 slices")
+    let merged = options_with_labels(options, labels)
+    let config = chart_options(merged, 320, 200)
+    if len(config.labels) > 0
+        assert(len(config.labels) == len(values), "graf labels must match the number of values")
+    end
+    let total = 0
+    let positive_count = 0
+    for value in values
+        assert(value >= 0, "pie chart values cannot be negative")
+        total = total + value
+        if value > 0
+            positive_count = positive_count + 1
+        end
+    end
+    assert(total > 0, "pie chart values must add up to more than zero")
+    assert(positive_count <= to_int((config.height - 48) / 22), "graf.pie has too many slices for the selected height")
+    let width = config.width
+    let height = config.height
+    let center_x = width * 0.36
+    let center_y = height * 0.52
+    let radius = height * 0.34
+    let svg = chart_title(svg_start(width, height, config.title), config.title, 20)
+    let angle = -PI / 2
+    let index = 0
+    for value in values
+        let color = SERIES_COLORS[index % len(SERIES_COLORS)]
+        let slice = value / total * PI * 2
+        if value > 0
+            if positive_count == 1
+                svg = svg + "<circle cx=\"" + center_x + "\" cy=\"" + center_y + "\" r=\"" + radius + "\" fill=\"" + color + "\"/>"
+            else
+                let end_angle = angle + slice
+                let x1 = center_x + cos(angle) * radius
+                let y1 = center_y + sin(angle) * radius
+                let x2 = center_x + cos(end_angle) * radius
+                let y2 = center_y + sin(end_angle) * radius
+                let large_arc = 0
+                if slice > PI
+                    large_arc = 1
+                end
+                svg = svg + "<path d=\"M " + center_x + " " + center_y + " L " + x1 + " " + y1 + " A " + radius + " " + radius + " 0 " + large_arc + " 1 " + x2 + " " + y2 + " Z\" fill=\"" + color + "\"/>"
+            end
+            let label = to_string(index + 1)
+            if len(config.labels) > 0
+                label = config.labels[index]
+            end
+            let legend_y = 32 + index * 22
+            svg = svg + "<rect x=\"" + (width * 0.68) + "\" y=\"" + (legend_y - 11) + "\" width=\"12\" height=\"12\" fill=\"" + color + "\"/><text x=\"" + (width * 0.68 + 19) + "\" y=\"" + legend_y + "\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"12\">" + escape_xml(label) + " (" + to_string(value) + ")</text>"
+        end
+        angle = angle + slice
+        index = index + 1
+    end
+    return svg + "</svg>"
+end
+
+export fn boxplot(groups, labels=[], options={})
+    assert(type_of(groups) == "array" and len(groups) > 0 and len(groups) <= 24, "graf.boxplot expects 1 to 24 groups")
+    let merged = options_with_labels(options, labels)
+    let config = chart_options(merged, 280, 180)
+    if len(config.labels) > 0
+        assert(len(config.labels) == len(groups), "graf labels must match the number of groups")
+    end
+    let minimum = inf
+    let maximum = -inf
+    let sorted_groups = []
+    for values in groups
+        validate_values(values)
+        let sorted = []
+        for value in values
+            sorted = push(sorted, value)
+        end
+        for i in 1..len(sorted)
+            let j = i
+            while j > 0 and sorted[j] < sorted[j - 1]
+                let temp = sorted[j]
+                sorted[j] = sorted[j - 1]
+                sorted[j - 1] = temp
+                j = j - 1
+            end
+        end
+        if sorted[0] < minimum
+            minimum = sorted[0]
+        end
+        if sorted[len(sorted) - 1] > maximum
+            maximum = sorted[len(sorted) - 1]
+        end
+        sorted_groups = push(sorted_groups, sorted)
+    end
+    if minimum == maximum
+        minimum = minimum - 1
+        maximum = maximum + 1
+    else
+        let padding = (maximum - minimum) * 0.08
+        minimum = minimum - padding
+        maximum = maximum + padding
+    end
+    let width = config.width
+    let height = config.height
+    let left = 64
+    let right = 18
+    let top = if config.title == "" then 20 else 54 end
+    let bottom = 44
+    let plot_width = width - left - right
+    let plot_height = height - top - bottom
+    let svg = chart_title(svg_start(width, height, config.title), config.title, left)
+    for tick in 0..5
+        let y = top + plot_height * tick / 4
+        let value = maximum - (maximum - minimum) * tick / 4
+        svg = svg + "<line x1=\"" + left + "\" y1=\"" + y + "\" x2=\"" + (left + plot_width) + "\" y2=\"" + y + "\" stroke=\"" + GRID_COLOR + "\"/>"
+        svg = svg + "<text x=\"" + (left - 8) + "\" y=\"" + (y + 4) + "\" text-anchor=\"end\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + to_string(value) + "</text>"
+    end
+    let slot = plot_width / len(groups)
+    let index = 0
+    for values in sorted_groups
+        let x = left + slot * (index + 0.5)
+        let low = values[0]
+        let high = values[len(values) - 1]
+        let middle = to_int(len(values) / 2)
+        let median = median_range(values, 0, len(values))
+        let lower_middle = middle
+        let upper_start = middle
+        if middle * 2 != len(values)
+            lower_middle = middle
+            upper_start = middle + 1
+        end
+        let q1 = median_range(values, 0, lower_middle)
+        let q3 = median_range(values, upper_start, len(values))
+        if len(values) == 1
+            q1 = values[0]
+            q3 = values[0]
+        end
+        let y_low = top + plot_height - ((low - minimum) / (maximum - minimum) * plot_height)
+        let y_high = top + plot_height - ((high - minimum) / (maximum - minimum) * plot_height)
+        let y_q1 = top + plot_height - ((q1 - minimum) / (maximum - minimum) * plot_height)
+        let y_q3 = top + plot_height - ((q3 - minimum) / (maximum - minimum) * plot_height)
+        let y_median = top + plot_height - ((median - minimum) / (maximum - minimum) * plot_height)
+        let box_width = slot * 0.5
+        svg = svg + "<line x1=\"" + x + "\" y1=\"" + y_high + "\" x2=\"" + x + "\" y2=\"" + y_low + "\" stroke=\"" + config.color + "\" stroke-width=\"2\"/>"
+        svg = svg + "<line x1=\"" + (x - box_width * 0.28) + "\" y1=\"" + y_high + "\" x2=\"" + (x + box_width * 0.28) + "\" y2=\"" + y_high + "\" stroke=\"" + config.color + "\" stroke-width=\"2\"/>"
+        svg = svg + "<line x1=\"" + (x - box_width * 0.28) + "\" y1=\"" + y_low + "\" x2=\"" + (x + box_width * 0.28) + "\" y2=\"" + y_low + "\" stroke=\"" + config.color + "\" stroke-width=\"2\"/>"
+        svg = svg + "<rect x=\"" + (x - box_width / 2) + "\" y=\"" + y_q3 + "\" width=\"" + box_width + "\" height=\"" + (y_q1 - y_q3) + "\" fill=\"" + config.color + "\" fill-opacity=\"0.28\" stroke=\"" + config.color + "\" stroke-width=\"2\"/>"
+        svg = svg + "<line x1=\"" + (x - box_width / 2) + "\" y1=\"" + y_median + "\" x2=\"" + (x + box_width / 2) + "\" y2=\"" + y_median + "\" stroke=\"" + config.color + "\" stroke-width=\"2\"/>"
+        if len(config.labels) > 0
+            svg = svg + "<text x=\"" + x + "\" y=\"" + (height - 14) + "\" text-anchor=\"middle\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + escape_xml(config.labels[index]) + "</text>"
+        end
+        index = index + 1
+    end
+    return svg + "</svg>"
+end
+
+export fn heatmap(matrix, options={})
+    assert(type_of(matrix) == "array" and len(matrix) > 0 and len(matrix) <= 40, "graf.heatmap expects 1 to 40 rows")
+    let columns = len(matrix[0])
+    assert(columns > 0 and columns <= 40, "graf.heatmap expects 1 to 40 columns")
+    let minimum = inf
+    let maximum = -inf
+    for row in matrix
+        validate_values(row)
+        assert(len(row) == columns, "heatmap rows must have the same number of values")
+        for value in row
+            if value < minimum
+                minimum = value
+            end
+            if value > maximum
+                maximum = value
+            end
+        end
+    end
+    let config = chart_options(options, 240, 160)
+    let width = config.width
+    let height = config.height
+    let left = 56
+    let right = 18
+    let top = if config.title == "" then 20 else 54 end
+    let bottom = 32
+    let plot_width = width - left - right
+    let plot_height = height - top - bottom
+    let cell_width = plot_width / columns
+    let cell_height = plot_height / len(matrix)
+    let svg = chart_title(svg_start(width, height, config.title), config.title, left)
+    for row_index in 0..len(matrix)
+        for column_index in 0..columns
+            let value = matrix[row_index][column_index]
+            let color_index = 3
+            if maximum != minimum
+                color_index = to_int((value - minimum) / (maximum - minimum) * (len(HEAT_COLORS) - 1))
+            end
+            if color_index >= len(HEAT_COLORS)
+                color_index = len(HEAT_COLORS) - 1
+            end
+            svg = svg + "<rect x=\"" + (left + column_index * cell_width) + "\" y=\"" + (top + row_index * cell_height) + "\" width=\"" + cell_width + "\" height=\"" + cell_height + "\" fill=\"" + HEAT_COLORS[color_index] + "\" stroke=\"white\" stroke-width=\"1\"><title>" + escape_xml(value) + "</title></rect>"
+        end
+    end
+    svg = svg + "<text x=\"" + left + "\" y=\"" + (height - 10) + "\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + to_string(minimum) + "</text>"
+    svg = svg + "<text x=\"" + (left + plot_width) + "\" y=\"" + (height - 10) + "\" text-anchor=\"end\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"11\">" + to_string(maximum) + "</text>"
+    return svg + "</svg>"
+end
+
+export fn save(path, svg)
+    assert(type_of(path) == "string" and len(path) > 0, "graf.save expects a non-empty file path")
+    assert(type_of(svg) == "string" and string.starts_with(svg, "<svg"), "graf.save expects an SVG string")
+    io.write_file(path, svg)
+end
+
+fn native_widget(id, chart, series, labels, options)
+    assert(type_of(id) == "string" and len(id) > 0, "graf.widget expects a non-empty widget ID")
+    let config = chart_options(options, 320, 200)
+    assert(type_of(series) == "array" and len(series) > 0 and len(series) <= 8, "graf.widget expects 1 to 8 series")
+    let count = nil
+    for item in series
+        assert(type_of(item) == "dictionary", "graf widget series must be dictionaries")
+        if chart == "scatter"
+            assert(type_of(item.points) == "array" and len(item.points) > 0 and len(item.points) <= 1000, "scatter series points must be a non-empty array")
+            for point in item.points
+                assert(type_of(point) == "array" and len(point) == 2, "scatter points must be [x, y] pairs")
+                validate_values([point[0], point[1]])
+            end
+            if count == nil
+                count = len(item.points)
+            else
+                assert(len(item.points) == count, "all scatter series must contain the same number of points")
+            end
+        else
+            validate_values(item.values)
+            if count == nil
+                count = len(item.values)
+            else
+                assert(len(item.values) == count, "all plot series must contain the same number of values")
+            end
+        end
+        if has_key(item, "name")
+            assert(type_of(item.name) == "string", "series names must be strings")
+        end
+        if has_key(item, "color")
+            assert(valid_color(item.color), "series colors must be six-digit hex colors")
+        end
+    end
+    assert(type_of(labels) == "array", "graf widget labels must be an array")
+    if len(labels) > 0
+        assert(len(labels) == count, "graf widget labels must match the sample count")
+    end
+    return {
+        kind: "plot",
+        id: id,
+        text: config.title,
+        chart: chart,
+        series: series,
+        labels: labels,
+        height: config.height
+    }
+end
+
+export fn widget(id, series, options={})
+    let config = chart_options(options, 320, 200)
+    return native_widget(id, "line", series, config.labels, options)
+end
+
+export fn bar_widget(id, values, labels=[], options={})
+    validate_values(values)
+    let merged = options_with_labels(options, labels)
+    let config = chart_options(merged, 320, 200)
+    let series = [{name: config.title, values: values, color: config.color}]
+    return native_widget(id, "bar", series, config.labels, merged)
+end
+
+export fn scatter_widget(id, x_values, y_values, options={})
+    validate_values(x_values)
+    validate_values(y_values)
+    assert(len(x_values) == len(y_values), "scatter x and y arrays must have the same length")
+    let points = []
+    for i in 0..len(x_values)
+        points = push(points, [x_values[i], y_values[i]])
+    end
+    let config = chart_options(options, 320, 200)
+    let series = [{name: config.title, points: points, color: config.color}]
+    return native_widget(id, "scatter", series, config.labels, options)
+end
+
+export fn window(title, series, options={})
+    assert(type_of(title) == "string" and len(title) > 0, "graf.window expects a non-empty window title")
+    let config = chart_options(options, 320, 200)
+    let theme = "linen"
+    if has_key(options, "theme")
+        theme = options.theme
+    end
+    return gui.run(title, [widget("graf-plot", series, options)], config.width, config.height + 96, {}, theme)
+end

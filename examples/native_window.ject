@@ -1,0 +1,12 @@
+import "../src/lib" as graf
+
+graf.window("System metrics", [
+    {name: "CPU", values: [21, 33, 28, 42, 37, 46, 39]},
+    {name: "Memory", values: [38, 41, 45, 50, 48, 54, 51]}
+], {
+    title: "Resource usage",
+    labels: ["10:00", "10:01", "10:02", "10:03", "10:04", "10:05", "10:06"],
+    width: 900,
+    height: 520,
+    theme: "metro-dark"
+})

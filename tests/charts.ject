@@ -1,0 +1,124 @@
+import "../src/lib" as graf
+import "string" as string
+import "jgui" as gui
+
+let spark = graf.sparkline([3, 5, 2, 8])
+assert(string.starts_with(spark, "<svg"))
+assert(string.contains_str(spark, "<polyline"))
+
+let line = graf.line([12, 19, 7, 24], {
+    title: "Response time <production>",
+    labels: ["10:00", "10:01", "10:02", "10:03"],
+    width: 640,
+    height: 320
+})
+assert(string.contains_str(line, "Response time &lt;production&gt;"))
+assert(string.contains_str(line, "10:00"))
+assert(string.contains_str(line, "10:03"))
+
+let bars = graf.bar([8, -3, 12], ["ok", "failed", "slow"], {
+    title: "Check results",
+    color: "#228833"
+})
+assert(string.contains_str(bars, "<rect"))
+assert(string.contains_str(bars, "failed"))
+
+let option_labels = graf.bar([1, 2], [], {labels: ["one", "two"]})
+assert(string.contains_str(option_labels, "one"))
+assert(string.contains_str(option_labels, "two"))
+let original_options = {title: "No mutation"}
+graf.bar([2, 4], ["a", "b"], original_options)
+assert(not has_key(original_options, "labels"))
+
+let distribution = graf.histogram([1, 2, 2, 3, 5, 8, 13], 4, {title: "Distribution"})
+assert(string.contains_str(distribution, "<rect"))
+
+let comparison = graf.plot([
+    {name: "CPU", values: [21, 33, 28, 42]},
+    {name: "Memory", values: [38, 41, 45, 50], color: "#228833"}
+], {title: "Resource usage", labels: ["10:00", "10:01", "10:02", "10:03"]})
+assert(string.contains_str(comparison, "CPU"))
+assert(string.contains_str(comparison, "Memory"))
+assert(string.contains_str(comparison, "#228833"))
+
+let native_widget = graf.widget("resource-plot", [
+    {name: "CPU", values: [21, 33, 28]},
+    {name: "Memory", values: [38, 41, 45], color: "#228833"}
+], {title: "Native resources", labels: ["a", "b", "c"], height: 280})
+assert(native_widget.kind == "plot")
+assert(native_widget.series[0].name == "CPU")
+assert(gui.validate(gui.document("Native chart", [native_widget])))
+
+let native_bar = graf.bar_widget("bar-plot", [4, 2], ["Healthy", "Failed"], {title: "Health"})
+assert(native_bar.chart == "bar")
+assert(gui.validate(gui.document("Native bars", [native_bar])))
+
+let native_scatter = graf.scatter_widget("scatter-plot", [1, 2, 3], [3, 1, 4], {title: "Scatter"})
+assert(native_scatter.chart == "scatter")
+assert(gui.validate(gui.document("Native scatter", [native_scatter])))
+
+let points = graf.scatter([1, 2, 3], [3, 1, 4], {title: "Measurements"})
+assert(string.contains_str(points, "<circle"))
+assert(string.contains_str(points, "Measurements"))
+
+let filled = graf.area([2, 5, 3, 7], {title: "Cumulative"})
+assert(string.contains_str(filled, "<polygon"))
+
+let slices = graf.pie([4, 3, 2], ["North", "South", "West"], {title: "Regions"})
+assert(string.contains_str(slices, "<path"))
+assert(string.contains_str(slices, "North"))
+
+let one_slice = graf.pie([0, 5], ["Empty", "Only"])
+assert(string.contains_str(one_slice, "<circle"))
+let many_slices = graf.pie([1, 1, 1, 1, 1, 1, 1, 1, 1])
+assert(string.contains_str(many_slices, "<path"))
+
+let boxes = graf.boxplot([[1, 2, 3, 4, 5], [2, 3, 8, 10]], ["Control", "Trial"])
+assert(string.contains_str(boxes, "<rect"))
+assert(string.contains_str(boxes, "Control"))
+
+let heat = graf.heatmap([[1, 2, 3], [4, 5, 6]], {title: "Correlation"})
+assert(string.contains_str(heat, "<title>6</title>"))
+
+let singleton_box = graf.boxplot([[5]], ["one"])
+assert(string.contains_str(singleton_box, "<rect"))
+
+let rejected = false
+try
+    graf.line([1, 2], {color: "red;fill:url(javascript:alert(1))"})
+catch
+    rejected = true
+end
+assert(rejected, "unsafe SVG color must be rejected")
+
+let invalid_bins = false
+try
+    graf.histogram([1, 2], 100)
+catch
+    invalid_bins = true
+end
+assert(invalid_bins, "invalid histogram bin counts must fail")
+
+let invalid_pie = false
+try
+    graf.pie([1, -1])
+catch
+    invalid_pie = true
+end
+assert(invalid_pie, "pie charts must reject negative values")
+
+let invalid_heatmap = false
+try
+    graf.heatmap([[1, 2], [3]])
+catch
+    invalid_heatmap = true
+end
+assert(invalid_heatmap, "heatmaps must reject ragged rows")
+
+let invalid_save = false
+try
+    graf.save("invalid.svg", "not SVG")
+catch
+    invalid_save = true
+end
+assert(invalid_save, "graf.save must reject non-SVG input")

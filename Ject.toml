@@ -1,0 +1,11 @@
+[package]
+name = "graf"
+version = "0.1.0"
+edition = "2026"
+entry = "src/lib.ject"
+
+[dependencies]
+jgui = { git = "https://github.com/riffifi/ject-jgui", rev = "f15f3616f31f6f76b8986f9291973dd9674e963d" }
+
+[security]
+trusted-native = ["jgui"]

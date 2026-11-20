@@ -1,0 +1,47 @@
+import "../src/lib" as graf
+
+let trend = graf.plot([
+    {name: "CPU", values: [21, 33, 28, 42, 37]},
+    {name: "Memory", values: [38, 41, 45, 50, 48]}
+], {
+    title: "Resource usage",
+    labels: ["10:00", "10:01", "10:02", "10:03", "10:04"]
+})
+graf.save("resource-usage.svg", trend)
+
+let distribution = graf.histogram([12, 14, 14, 15, 17, 18, 18, 21, 25, 30], 5, {
+    title: "Response-time distribution",
+    color: "#2a9d8f"
+})
+graf.save("response-times.svg", distribution)
+
+let categories = graf.bar([42, 18, 7], ["Healthy", "Slow", "Failed"], {
+    title: "Endpoint checks",
+    color: "#228833"
+})
+graf.save("endpoint-checks.svg", categories)
+
+let relationship = graf.scatter([1, 2, 3, 4, 5], [2, 5, 3, 7, 6], {
+    title: "Load and latency"
+})
+graf.save("load-latency.svg", relationship)
+
+let filled = graf.area([2, 5, 3, 7, 6], {title: "Requests over time"})
+graf.save("requests-area.svg", filled)
+
+let shares = graf.pie([42, 18, 7], ["Healthy", "Slow", "Failed"], {
+    title: "Check share"
+})
+graf.save("check-share.svg", shares)
+
+let groups = graf.boxplot([[12, 14, 15, 17, 25], [10, 13, 16, 20, 30]], ["Region A", "Region B"], {
+    title: "Response-time spread"
+})
+graf.save("response-spread.svg", groups)
+
+let scores = graf.heatmap([[1, 2, 3], [4, 5, 6], [3, 2, 1]], {
+    title: "Sample matrix"
+})
+graf.save("sample-heatmap.svg", scores)
+
+print "Wrote eight SVG charts"

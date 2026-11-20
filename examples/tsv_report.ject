@@ -1,0 +1,43 @@
+import "../src/lib" as graf
+import "io" as io
+import "system" as system
+
+fn report(source, destination)
+    let labels = []
+    let values = []
+    let line_number = 0
+    for line in io.read_lines(source)
+        line_number += 1
+        if trim(line) != ""
+            let fields = split(line, "\t")
+            if len(fields) != 2 or trim(fields[0]) == ""
+                throw "Expected label<TAB>number on line " + to_string(line_number)
+            end
+            let value = nil
+            try
+                value = to_float(trim(fields[1]))
+            catch
+                throw "Invalid number on line " + to_string(line_number)
+            end
+            labels.push(trim(fields[0]))
+            values.push(value)
+        end
+    end
+    if len(values) == 0
+        throw "Report has no data rows"
+    end
+    graf.save(destination, graf.bar(values, labels, {title: "Data report"}))
+end
+
+let args = system.args()
+if len(args) != 2
+    print("Usage: ject examples/tsv_report.ject INPUT.tsv OUTPUT.svg")
+    system.exit(2)
+end
+try
+    report(args[0], args[1])
+    print("Wrote", args[1])
+catch error
+    print(error)
+    system.exit(1)
+end
