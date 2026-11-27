@@ -458,6 +458,17 @@ export fn plot(series, options={})
 end
 
 export fn scatter(x_values, y_values, options={})
+    return scatter_svg(x_values, y_values, options, nil, nil)
+end
+
+# Bounds are absolute y values, which supports asymmetric intervals.
+export fn errorbar(x_values, y_values, lower, upper, options={})
+    validate_values(lower)
+    validate_values(upper)
+    return scatter_svg(x_values, y_values, options, lower, upper)
+end
+
+fn scatter_svg(x_values, y_values, options, lower, upper)
     validate_values(x_values)
     validate_values(y_values)
     assert(len(x_values) == len(y_values), "scatter x and y arrays must have the same length")
@@ -474,6 +485,15 @@ export fn scatter(x_values, y_values, options={})
     let x_max = value_max(x_values)
     let y_min = value_min(y_values)
     let y_max = value_max(y_values)
+    let has_intervals = lower != nil
+    if has_intervals
+        assert(len(lower) == len(y_values) and len(upper) == len(y_values), "errorbar needs one lower and upper bound per point")
+        for i in 0..len(y_values)
+            assert(lower[i] <= y_values[i] and y_values[i] <= upper[i], "errorbar bounds must enclose the y value")
+        end
+        y_min = value_min(lower)
+        y_max = value_max(upper)
+    end
     if x_min == x_max
         x_min = x_min - 1
         x_max = x_max + 1
@@ -483,6 +503,7 @@ export fn scatter(x_values, y_values, options={})
         y_max = y_max + 1
     end
     let svg = chart_title(svg_start(width, height, config.title), config.title, left)
+    assert(len(config.labels) == 0 or len(config.labels) == len(x_values), "graf labels must match the number of points")
     for tick in 0..5
         let y = top + plot_height * tick / 4
         let value = y_max - (y_max - y_min) * tick / 4
@@ -492,9 +513,13 @@ export fn scatter(x_values, y_values, options={})
     for i in 0..len(x_values)
         let x = left + (x_values[i] - x_min) / (x_max - x_min) * plot_width
         let y = top + plot_height - ((y_values[i] - y_min) / (y_max - y_min) * plot_height)
+        if has_intervals
+            let upper_y = top + plot_height - ((upper[i] - y_min) / (y_max - y_min) * plot_height)
+            let lower_y = top + plot_height - ((lower[i] - y_min) / (y_max - y_min) * plot_height)
+            svg = svg + "<path class=\"errorbar\" d=\"M " + x + " " + upper_y + " V " + lower_y + " M " + (x - 4) + " " + upper_y + " h 8 M " + (x - 4) + " " + lower_y + " h 8\" fill=\"none\" stroke=\"" + config.color + "\"/>"
+        end
         svg = svg + "<circle cx=\"" + x + "\" cy=\"" + y + "\" r=\"4\" fill=\"" + config.color + "\" fill-opacity=\"0.8\"/>"
         if len(config.labels) > 0
-            assert(len(config.labels) == len(x_values), "graf labels must match the number of points")
             svg = svg + "<text x=\"" + (x + 6) + "\" y=\"" + (y - 6) + "\" fill=\"" + TEXT_COLOR + "\" font-family=\"sans-serif\" font-size=\"10\">" + escape_xml(config.labels[i]) + "</text>"
         end
     end

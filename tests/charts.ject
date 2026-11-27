@@ -2,6 +2,29 @@ import "../src/lib" as graf
 import "string" as string
 import "jgui" as gui
 
+let intervals = graf.errorbar([1, 2], [20, 30], [18, 25], [23, 34], {
+    title: "Measurements <95%>",
+    labels: ["A", "B"]
+})
+assert(string.contains_str(intervals, "class=\"errorbar\""))
+assert(string.contains_str(intervals, "Measurements &lt;95%&gt;"))
+assert(string.contains_str(intervals, ">34.0</text>"))
+assert(string.contains_str(intervals, ">18.0</text>"))
+let bad_interval = false
+try
+    graf.errorbar([1], [20], [21], [23])
+catch message
+    bad_interval = string.contains_str(message, "bounds must enclose")
+end
+assert(bad_interval)
+let missing_bound = false
+try
+    graf.errorbar([1, 2], [20, 30], [18], [23, 34])
+catch message
+    missing_bound = string.contains_str(message, "one lower and upper bound")
+end
+assert(missing_bound)
+
 let spark = graf.sparkline([3, 5, 2, 8])
 assert(string.starts_with(spark, "<svg"))
 assert(string.contains_str(spark, "<polyline"))

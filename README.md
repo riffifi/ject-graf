@@ -8,7 +8,7 @@ a plot in a native window.
 
 ## Install
 
-From your application directory, run `ject add graf --git https://github.com/riffifi/ject-graf --branch main`. Ject records the resolved revision. Then review JGUI and allow it in `Ject.toml`:
+From your application directory, run `ject add graf --git https://github.com/riffifi/ject-graf --tag v0.2.0`. Ject records the resolved revision. Then review JGUI and allow it in `Ject.toml`:
 
 ```toml
 [security]
@@ -27,6 +27,18 @@ let chart = graf.line([12, 19, 7, 24], {
 graf.save("response-time.svg", chart)
 ```
 
+For measurements with uncertainty, pass the lower and upper y values for
+each point. The bounds can be asymmetric and must enclose the measurement.
+
+```ject
+import "graf" as graf
+
+graf.save("latency-intervals.svg", graf.errorbar(
+    [1, 2, 3], [62, 80, 73], [57, 72, 69], [68, 96, 84],
+    {title: "Latency by run (ms)", labels: ["Baseline", "Canary", "Current"]}
+))
+```
+
 ## Chart types
 
 | Function | Use it for |
@@ -34,6 +46,7 @@ graf.save("response-time.svg", chart)
 | `graf.line(values, options={})` | A single trend over an ordered sequence |
 | `graf.plot(series, options={})` | Comparing up to eight named numeric series |
 | `graf.scatter(x, y, options={})` | Relationships between paired measurements |
+| `graf.errorbar(x, y, lower, upper, options={})` | Paired measurements with asymmetric uncertainty intervals |
 | `graf.area(values, options={})` | A filled trend relative to zero |
 | `graf.bar(values, labels=[], options={})` | Comparing categories, including negative values |
 | `graf.histogram(values, bins=10, options={})` | Seeing the distribution of numeric samples |
