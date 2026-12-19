@@ -39,6 +39,14 @@ assert(string.contains_str(line, "Response time &lt;production&gt;"))
 assert(string.contains_str(line, "10:00"))
 assert(string.contains_str(line, "10:03"))
 
+let xml_text = graf.line([1, 2], {title: "Café\u000c & 東京\ufffe", labels: ["A\u0000", "B\t"]})
+assert(string.contains_str(xml_text, "Café� &amp; 東京�"))
+assert(string.contains_str(xml_text, "A�"))
+assert(string.contains_str(xml_text, "B\t"))
+assert(not string.contains_str(xml_text, "\u000c"))
+assert(not string.contains_str(xml_text, "\u0000"))
+assert(not string.contains_str(xml_text, "\ufffe"))
+
 let bars = graf.bar([8, -3, 12], ["ok", "failed", "slow"], {
     title: "Check results",
     color: "#228833"
