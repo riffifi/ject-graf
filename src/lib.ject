@@ -9,8 +9,18 @@ const SERIES_COLORS = ["#4f86f7", "#e76f51", "#2a9d8f", "#e9c46a", "#8b5cf6", "#
 const HEAT_COLORS = ["#eff6ff", "#bfdbfe", "#93c5fd", "#60a5fa", "#3b82f6", "#1d4ed8", "#1e3a8a"]
 const PI = 3.141592653589793
 
+const XML_INVALID = "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u000b\u000c\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\ufffe\uffff"
+
 fn escape_xml(value)
-    let text = to_string(value)
+    let parts = []
+    for character in split(to_string(value), "")
+        if character in XML_INVALID
+            parts.push("�")
+        else
+            parts.push(character)
+        end
+    end
+    let text = join(parts, "")
     text = replace(text, "&", "&amp;")
     text = replace(text, "<", "&lt;")
     text = replace(text, ">", "&gt;")

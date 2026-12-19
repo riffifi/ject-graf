@@ -121,7 +121,8 @@ area, scatter (one label per point), bar, pie, and boxplot.
 Charts default to 720 x 400 pixels and accept widths from 240 to 2000 and heights
 from 160 to 1200. `plot` and `pie` require at least 320 pixels of width; boxplots
 require at least 280 pixels. Colors must be six-digit hexadecimal strings. SVG text
-is escaped before it is added to the output.
+is escaped before it is added to the output. Characters forbidden by XML 1.0
+are replaced with `�`.
 
 Numeric arrays may contain up to 1000 finite values, each within +/- 1e15.
 Multi-series plots accept 1-8 series with equal-length arrays. Pie charts accept only
